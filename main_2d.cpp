@@ -283,6 +283,10 @@ int main(int argc, char* argv[])
     // reconstructed afterwards from a log: see euler/metrics.hpp.
     Metrics metrics(mesh);
 
+    // The mesh is adapted to its fixed point once, above. From here on one adaptation
+    // pass per time step is enough: the solution moves by a few cells per step.
+    mra_config.max_iterations(1);
+
     samurai::times::timers.start("TimeLoop");
     metrics.start(mesh);
     bool done = false;
