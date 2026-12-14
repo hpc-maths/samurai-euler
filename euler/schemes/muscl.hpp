@@ -104,8 +104,8 @@ struct MusclKernel
         const auto primL = admissible(wL, w1);
         const auto primR = admissible(wR, w2);
 
-        const auto qL     = prim2cons<dim>(primL, eos);
-        const auto qR     = prim2cons<dim>(primR, eos);
+        const auto qL     = prim2cons_in<dim, ConsArray<dim>>(primL, eos);
+        const auto qR     = prim2cons_in<dim, ConsArray<dim>>(primR, eos);
         const auto result = riemann::solve<solver, d>(primL, qL, primR, qR, eos);
         store<dim>(result, flux);
     }

@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include <array>
+
 #include <samurai/samurai_config.hpp>
 
 #include "eos.hpp"
@@ -22,10 +24,83 @@ struct EulerLayout
     static constexpr std::size_t size = 2 + Dim;
 };
 
+// A fixed number of values with the arithmetic the Riemann solvers and the
+// reconstruction are written with: sum, difference, product by a scalar. Every
+// operation is evaluated at once, with no expression template, so that the
+// compiler sees plain loops over `N` doubles and unrolls them. An xtensor
+// expression assigned to a fixed-size xtensor goes through the generic
+// assignment machinery of xtensor, which costs more than the arithmetic itself
+// for a handful of values, and the flux kernels evaluate one per interface.
+template <std::size_t N>
+struct StateVector
+{
+    std::array<double, N> values;
+
+    SAMURAI_ALWAYS_INLINE double& operator[](std::size_t i)
+    {
+        return values[i];
+    }
+
+    SAMURAI_ALWAYS_INLINE const double& operator[](std::size_t i) const
+    {
+        return values[i];
+    }
+
+    SAMURAI_ALWAYS_INLINE StateVector& operator+=(const StateVector& other)
+    {
+        for (std::size_t i = 0; i < N; ++i)
+        {
+            values[i] += other.values[i];
+        }
+        return *this;
+    }
+
+    SAMURAI_ALWAYS_INLINE StateVector& operator-=(const StateVector& other)
+    {
+        for (std::size_t i = 0; i < N; ++i)
+        {
+            values[i] -= other.values[i];
+        }
+        return *this;
+    }
+};
+
+template <std::size_t N>
+SAMURAI_ALWAYS_INLINE StateVector<N> operator+(StateVector<N> a, const StateVector<N>& b)
+{
+    return a += b;
+}
+
+template <std::size_t N>
+SAMURAI_ALWAYS_INLINE StateVector<N> operator-(StateVector<N> a, const StateVector<N>& b)
+{
+    return a -= b;
+}
+
+template <std::size_t N>
+SAMURAI_ALWAYS_INLINE StateVector<N> operator*(double s, StateVector<N> a)
+{
+    for (std::size_t i = 0; i < N; ++i)
+    {
+        a.values[i] = s * a.values[i];
+    }
+    return a;
+}
+
+template <std::size_t N>
+SAMURAI_ALWAYS_INLINE StateVector<N> operator/(StateVector<N> a, double s)
+{
+    for (std::size_t i = 0; i < N; ++i)
+    {
+        a.values[i] = a.values[i] / s;
+    }
+    return a;
+}
+
 // One state of the system, whichever variables it is written in: the layout
 // above says which component is what.
 template <std::size_t Dim>
-using ConsArray = xt::xtensor_fixed<double, xt::xshape<EulerLayout<Dim>::size>>;
+using ConsArray = StateVector<EulerLayout<Dim>::size>;
 
 template <std::size_t Dim>
 struct PrimState
@@ -70,8 +145,8 @@ SAMURAI_ALWAYS_INLINE PrimState<Dim> unpack(const Array& w)
     return prim;
 }
 
-template <std::size_t Dim, class Eos>
-SAMURAI_ALWAYS_INLINE auto cons2prim(const xt::xtensor_fixed<double, xt::xshape<EulerLayout<Dim>::size>>& conserved, Eos eos)
+template <std::size_t Dim, class Array, class Eos>
+SAMURAI_ALWAYS_INLINE auto cons2prim(const Array& conserved, Eos eos)
 {
     using EulerConsVar = EulerLayout<Dim>;
 
@@ -87,12 +162,14 @@ SAMURAI_ALWAYS_INLINE auto cons2prim(const xt::xtensor_fixed<double, xt::xshape<
     return primitives;
 }
 
-template <std::size_t Dim, class Eos>
-SAMURAI_ALWAYS_INLINE auto prim2cons(const PrimState<Dim>& primitives, Eos eos)
+// The conservative state of a primitive one, in the container `Array` (an
+// xtensor to be assigned to a field, or the `ConsArray` the fluxes work on).
+template <std::size_t Dim, class Array, class Eos>
+SAMURAI_ALWAYS_INLINE Array prim2cons_in(const PrimState<Dim>& primitives, Eos eos)
 {
     using EulerConsVar = EulerLayout<Dim>;
 
-    xt::xtensor_fixed<double, xt::xshape<EulerConsVar::size>> conserved;
+    Array conserved;
 
     conserved[EulerConsVar::rho]  = primitives.rho;
     auto e                        = eos.e(primitives.rho, primitives.p);
@@ -105,6 +182,12 @@ SAMURAI_ALWAYS_INLINE auto prim2cons(const PrimState<Dim>& primitives, Eos eos)
     return conserved;
 }
 
+template <std::size_t Dim, class Eos>
+SAMURAI_ALWAYS_INLINE auto prim2cons(const PrimState<Dim>& primitives, Eos eos)
+{
+    return prim2cons_in<Dim, xt::xtensor_fixed<double, xt::xshape<EulerLayout<Dim>::size>>>(primitives, eos);
+}
+
 // =============================================================================
 //  Helpers of the flux kernels
 // -----------------------------------------------------------------------------
@@ -115,7 +198,7 @@ SAMURAI_ALWAYS_INLINE auto prim2cons(const PrimState<Dim>& primitives, Eos eos)
 
 // Copies the components a pointer designates into the array the formulas take.
 template <std::size_t Dim>
-ConsArray<Dim> load(const double* q)
+SAMURAI_ALWAYS_INLINE ConsArray<Dim> load(const double* q)
 {
     ConsArray<Dim> array;
     for (std::size_t c = 0; c < EulerLayout<Dim>::size; ++c)
@@ -126,7 +209,7 @@ ConsArray<Dim> load(const double* q)
 }
 
 template <std::size_t Dim>
-void store(const ConsArray<Dim>& array, double* q)
+SAMURAI_ALWAYS_INLINE void store(const ConsArray<Dim>& array, double* q)
 {
     for (std::size_t c = 0; c < EulerLayout<Dim>::size; ++c)
     {
