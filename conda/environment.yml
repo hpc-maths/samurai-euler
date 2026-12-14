@@ -2,7 +2,7 @@ name: samurai-euler-env
 channels:
   - conda-forge
 dependencies:
-  - samurai >=0.35
+  - samurai >=0.36
   - cxx-compiler
   - mpi
   - libboost-mpi

@@ -36,6 +36,10 @@
 //  pressure in a near-vacuum, or a negative density under an unlimited slope.
 //  A face where that happens falls back to the cell average, which makes the
 //  flux first order at that one face.
+//
+//  The scheme is a samurai flux kernel. The conversion to primitive variables
+//  is its `prepare` step, done once per cell and direction instead of once per
+//  cell and interface: each cell is read by four interfaces.
 // =============================================================================
 
 struct MusclOptions
@@ -49,12 +53,62 @@ struct MusclOptions
     // and called with a different dt at every iteration, so it reads the value
     // through this pointer rather than capturing it.
     std::shared_ptr<const double> dt;
+};
 
-    // Restrict the scheme to one direction, for a directional sweep. Every
-    // other direction is left without a flux function, which samurai skips
-    // entirely, so a sweep costs one pass and not dim of them. -1 keeps all of
-    // them, which is the unsplit scheme.
-    int direction = -1;
+template <riemann::Solver solver, std::size_t dim, class Eos>
+struct MusclKernel
+{
+    Eos eos;
+    MusclOptions options;
+
+    // What the kernel reads in place of the conserved variables: the primitive
+    // variables, packed as `pack` does, for every stored cell.
+    void prepare(std::size_t /*d*/, const double* input, std::size_t n_cells, double* buffer) const
+    {
+        static constexpr std::size_t size = EulerLayout<dim>::size;
+
+        for (std::size_t i = 0; i < n_cells; ++i)
+        {
+            store<dim>(pack<dim>(cons2prim<dim>(load<dim>(input + i * size), eos)), buffer + i * size);
+        }
+    }
+
+    // The flux of the interface between the cells 1 and 2 of the stencil.
+    template <std::size_t d>
+    SAMURAI_ALWAYS_INLINE void operator()(samurai::flux_direction<d>, const std::array<const double*, 4>& cells, double h, double* flux) const
+    {
+        const auto w0 = load<dim>(cells[0]);
+        const auto w1 = load<dim>(cells[1]);
+        const auto w2 = load<dim>(cells[2]);
+        const auto w3 = load<dim>(cells[3]);
+
+        const auto slopeL = limited_slope<dim>(w1 - w0, w2 - w1, options.limiter);
+        const auto slopeR = limited_slope<dim>(w2 - w1, w3 - w2, options.limiter);
+
+        ConsArray<dim> wL = w1 + 0.5 * slopeL;
+        ConsArray<dim> wR = w2 - 0.5 * slopeR;
+
+        if (options.hancock)
+        {
+            const double half = 0.5 * (*options.dt) / h;
+            wL -= half * primitive_jacobian_times<d>(unpack<dim>(w1), slopeL, eos);
+            wR -= half * primitive_jacobian_times<d>(unpack<dim>(w2), slopeR, eos);
+        }
+
+        auto admissible = [](const ConsArray<dim>& reconstructed, const ConsArray<dim>& average)
+        {
+            const bool ok = reconstructed[EulerLayout<dim>::rho] > 0. && reconstructed[EulerLayout<dim>::rhoE] > 0.;
+            return unpack<dim>(ok ? reconstructed : average);
+        };
+
+        const auto primL = admissible(wL, w1);
+        const auto primR = admissible(wR, w2);
+
+        const auto qL     = prim2cons_in<dim, ConsArray<dim>>(primL, eos);
+        const auto qR     = prim2cons_in<dim, ConsArray<dim>>(primR, eos);
+        const auto result = riemann::solve<solver, d>(primL, qL, primR, qR, eos);
+        store<dim>(result, flux);
+    }
 };
 
 template <riemann::Solver solver, class Field, class Eos>
@@ -69,53 +123,7 @@ auto make_muscl_scheme(Eos eos, const MusclOptions& options)
 
     using cfg = samurai::FluxConfig<samurai::SchemeType::NonLinear, stencil_size, Field, Field>;
 
-    samurai::FluxDefinition<cfg> muscl;
-
-    samurai::static_for<0, dim>::apply( // for each positive Cartesian direction 'd'
-        [&](auto _d)
-        {
-            static constexpr std::size_t d = _d();
-
-            if (options.direction >= 0 && d != static_cast<std::size_t>(options.direction))
-            {
-                return;
-            }
-
-            muscl[d].cons_flux_function =
-                [eos, options](samurai::FluxValue<cfg>& flux, const samurai::StencilData<cfg>& data, const samurai::StencilValues<cfg>& field)
-            {
-                const auto w0 = pack<dim>(cons2prim<dim>(field[0], eos));
-                const auto w1 = pack<dim>(cons2prim<dim>(field[1], eos));
-                const auto w2 = pack<dim>(cons2prim<dim>(field[2], eos));
-                const auto w3 = pack<dim>(cons2prim<dim>(field[3], eos));
-
-                const auto slopeL = limited_slope<dim>(w1 - w0, w2 - w1, options.limiter);
-                const auto slopeR = limited_slope<dim>(w2 - w1, w3 - w2, options.limiter);
-
-                ConsArray<dim> wL = w1 + 0.5 * slopeL;
-                ConsArray<dim> wR = w2 - 0.5 * slopeR;
-
-                if (options.hancock)
-                {
-                    const double half = 0.5 * (*options.dt) / data.cell_length;
-                    wL -= half * primitive_jacobian_times<d>(unpack<dim>(w1), slopeL, eos);
-                    wR -= half * primitive_jacobian_times<d>(unpack<dim>(w2), slopeR, eos);
-                }
-
-                auto admissible = [](const ConsArray<dim>& reconstructed, const ConsArray<dim>& average)
-                {
-                    const bool ok = reconstructed[EulerLayout<dim>::rho] > 0. && reconstructed[EulerLayout<dim>::rhoE] > 0.;
-                    return unpack<dim>(ok ? reconstructed : average);
-                };
-
-                const auto primL = admissible(wL, w1);
-                const auto primR = admissible(wR, w2);
-
-                flux = riemann::solve<solver, d>(primL, prim2cons<dim>(primL, eos), primR, prim2cons<dim>(primR, eos), eos);
-            };
-        });
-
-    auto scheme = make_flux_based_scheme(muscl);
+    auto scheme = samurai::make_flux_based_scheme<cfg>(MusclKernel<solver, dim, Eos>{eos, options});
     scheme.set_name("muscl");
 
     return scheme;

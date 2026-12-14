@@ -32,16 +32,16 @@ void init(auto& u, auto eos)
     auto& mesh = u.mesh();
 
     u.resize();
-    auto set_conserved = [eos](auto&& u, double rho, double p, double v)
+    auto set_conserved = [eos](auto&& values, double rho, double p, double v)
     {
-        u[EulerConsVar::rho] = rho;
-        double norm2         = 0.;
+        values[EulerConsVar::rho] = rho;
+        double norm2              = 0.;
         for (std::size_t d = 0; d < dim; ++d)
         {
-            u[EulerConsVar::mom(d)] = rho * v;
+            values[EulerConsVar::mom(d)] = rho * v;
             norm2 += v * v;
         }
-        u[EulerConsVar::rhoE] = rho * (eos.e(rho, p) + 0.5 * norm2);
+        values[EulerConsVar::rhoE] = rho * (eos.e(rho, p) + 0.5 * norm2);
     };
 
     samurai::for_each_cell(mesh,
@@ -95,7 +95,6 @@ bool check_positivity(const auto& p)
 int main(int argc, char* argv[])
 {
     constexpr std::size_t dim = 1;
-    using Config              = samurai::MRConfig<dim>;
 
     const EOS::IdealGas eos = EOS::air;
 

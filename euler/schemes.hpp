@@ -19,23 +19,24 @@
 //                    reconstructed on the face (2)
 //
 //  The Riemann solver is a compile-time choice inside each builder, so the
-//  three of them produce the same scheme type and the dispatch below returns
-//  one. The order cannot be hidden the same way: a wider stencil is a different
+//  three of them produce three kernel types. `erase_flux_kernel` puts them
+//  behind one, at the price of one indirect call per run of interfaces, and the
+//  dispatch below returns one scheme type. The order cannot be hidden the same way: a wider stencil is a different
 //  type, which is why the two orders are built by two functions and the time
 //  loop is handed both.
 // =============================================================================
 
 template <class Field, class Eos>
-auto make_first_order_scheme(const std::string& name, Eos eos, int direction = -1)
+auto make_first_order_scheme(const std::string& name, Eos eos)
 {
     switch (riemann::from_name(name))
     {
         case riemann::Solver::rusanov:
-            return make_godunov_scheme<riemann::Solver::rusanov, Field>(eos, direction);
+            return samurai::erase_flux_kernel(make_godunov_scheme<riemann::Solver::rusanov, Field>(eos));
         case riemann::Solver::hll:
-            return make_godunov_scheme<riemann::Solver::hll, Field>(eos, direction);
+            return samurai::erase_flux_kernel(make_godunov_scheme<riemann::Solver::hll, Field>(eos));
         default:
-            return make_godunov_scheme<riemann::Solver::hllc, Field>(eos, direction);
+            return samurai::erase_flux_kernel(make_godunov_scheme<riemann::Solver::hllc, Field>(eos));
     }
 }
 
@@ -45,10 +46,10 @@ auto make_second_order_scheme(const std::string& name, Eos eos, const MusclOptio
     switch (riemann::from_name(name))
     {
         case riemann::Solver::rusanov:
-            return make_muscl_scheme<riemann::Solver::rusanov, Field>(eos, options);
+            return samurai::erase_flux_kernel(make_muscl_scheme<riemann::Solver::rusanov, Field>(eos, options));
         case riemann::Solver::hll:
-            return make_muscl_scheme<riemann::Solver::hll, Field>(eos, options);
+            return samurai::erase_flux_kernel(make_muscl_scheme<riemann::Solver::hll, Field>(eos, options));
         default:
-            return make_muscl_scheme<riemann::Solver::hllc, Field>(eos, options);
+            return samurai::erase_flux_kernel(make_muscl_scheme<riemann::Solver::hllc, Field>(eos, options));
     }
 }

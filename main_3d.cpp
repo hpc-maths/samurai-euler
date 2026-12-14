@@ -280,28 +280,6 @@ int main(int argc, char* argv[])
     auto first_order  = make_first_order_scheme<decltype(u)>(scheme, eos);
     auto second_order = make_second_order_scheme<decltype(u)>(scheme, eos, muscl_options);
 
-    // The same two, restricted to one direction each, for Strang.
-    auto directional = [&](auto&& make_one)
-    {
-        return [&]<std::size_t... D>(std::index_sequence<D...>)
-        {
-            return std::array{make_one(static_cast<int>(D))...};
-        }(std::make_index_sequence<dim>{});
-    };
-
-    auto first_order_sweeps = directional(
-        [&](int d)
-        {
-            return make_first_order_scheme<decltype(u)>(scheme, eos, d);
-        });
-    auto second_order_sweeps = directional(
-        [&](int d)
-        {
-            auto options      = muscl_options;
-            options.direction = d;
-            return make_second_order_scheme<decltype(u)>(scheme, eos, options);
-        });
-
     // The three numbers the article reports per run, measured here rather than
     // reconstructed afterwards from a log: see euler/metrics.hpp.
     Metrics metrics(mesh);
@@ -342,11 +320,11 @@ int main(int argc, char* argv[])
 
         if (order == 1)
         {
-            advance(u, unp1, unp2, first_order, first_order_sweeps, dt_for_flux, dt, integrator);
+            advance(u, unp1, unp2, first_order, dt_for_flux, dt, integrator);
         }
         else
         {
-            advance(u, unp1, unp2, second_order, second_order_sweeps, dt_for_flux, dt, integrator);
+            advance(u, unp1, unp2, second_order, dt_for_flux, dt, integrator);
         }
 
         // Enforce admissibility of the finite-volume update before it feeds the

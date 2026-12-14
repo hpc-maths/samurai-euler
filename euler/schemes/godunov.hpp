@@ -19,42 +19,40 @@
 //  runs, and the reference the second-order scheme is compared against.
 // =============================================================================
 
-// `direction` restricts the scheme to one direction, for a directional sweep;
-// -1 keeps all of them.
+// The flux kernel: samurai calls it for every interface of a direction, with
+// pointers to the components of the two cells and the direction known at
+// compile time. The formulas are the ones of `riemann.hpp`, untouched.
+template <riemann::Solver solver, std::size_t dim, class Eos>
+struct GodunovKernel
+{
+    Eos eos;
+
+    template <std::size_t d>
+    SAMURAI_ALWAYS_INLINE void
+    operator()(samurai::flux_direction<d>, const std::array<const double*, 2>& cells, double /*h*/, double* flux) const
+    {
+        static constexpr std::size_t left  = 0;
+        static constexpr std::size_t right = 1;
+
+        const auto qL = load<dim>(cells[left]);
+        const auto qR = load<dim>(cells[right]);
+
+        store<dim>(riemann::solve<solver, d>(cons2prim<dim>(qL, eos), qL, cons2prim<dim>(qR, eos), qR, eos), flux);
+    }
+};
+
+// The scheme of a Riemann solver. The solver is a compile-time choice, so the
+// three produce three kernel types: `erase_flux_kernel` in `schemes.hpp` puts
+// them behind one.
 template <riemann::Solver solver, class Field, class Eos>
-auto make_godunov_scheme(Eos eos, int direction = -1)
+auto make_godunov_scheme(Eos eos)
 {
     static constexpr std::size_t dim          = Field::dim;
     static constexpr std::size_t stencil_size = 2;
 
     using cfg = samurai::FluxConfig<samurai::SchemeType::NonLinear, stencil_size, Field, Field>;
 
-    samurai::FluxDefinition<cfg> godunov;
-
-    samurai::static_for<0, dim>::apply( // for each positive Cartesian direction 'd'
-        [&](auto _d)
-        {
-            static constexpr std::size_t d = _d();
-
-            if (direction >= 0 && d != static_cast<std::size_t>(direction))
-            {
-                return;
-            }
-
-            godunov[d].cons_flux_function =
-                [eos](samurai::FluxValue<cfg>& flux, const samurai::StencilData<cfg>& /*data*/, const samurai::StencilValues<cfg>& field)
-            {
-                static constexpr std::size_t left  = 0;
-                static constexpr std::size_t right = 1;
-
-                const auto& qL = field[left];
-                const auto& qR = field[right];
-
-                flux = riemann::solve<solver, d>(cons2prim<dim>(qL, eos), qL, cons2prim<dim>(qR, eos), qR, eos);
-            };
-        });
-
-    auto scheme = make_flux_based_scheme(godunov);
+    auto scheme = samurai::make_flux_based_scheme<cfg>(GodunovKernel<solver, dim, Eos>{eos});
     scheme.set_name("godunov");
 
     return scheme;

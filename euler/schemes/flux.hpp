@@ -6,11 +6,11 @@
 #include "../variables.hpp"
 
 template <std::size_t d, std::size_t Dim, class Eos>
-SAMURAI_ALWAYS_INLINE auto compute_flux(const PrimState<Dim>& prim, Eos eos)
+SAMURAI_ALWAYS_INLINE ConsArray<Dim> compute_flux(const PrimState<Dim>& prim, Eos eos)
 {
     using EulerConsVar = EulerLayout<Dim>;
 
-    auto flux = xt::xtensor_fixed<double, xt::xshape<EulerConsVar::size>>{};
+    ConsArray<Dim> flux{};
 
     flux[EulerConsVar::rho]  = prim.rho * prim.v[d];
     auto e                   = eos.e(prim.rho, prim.p);

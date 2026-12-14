@@ -91,19 +91,11 @@ inline TimeIntegrator time_integrator_from_name(const std::string& name)
 // an intermediate state, and a scheme evaluation fills ghosts, which needs the
 // boundary conditions to be there.
 //
-// `sweeps` holds the same scheme restricted to one direction each, used by
-// Strang and ignored by the others. `dt_in_flux` is what the Hancock predictor
-// reads: a sweep advances the face values by its own step, not by the step of
-// the whole iteration.
+// Strang applies the scheme one direction at a time, `scheme(d, u)`.
+// `dt_in_flux` is what the Hancock predictor reads: a sweep advances the face
+// values by its own step, not by the step of the whole iteration.
 template <class Field, class Scheme>
-void advance(Field& u,
-             Field& work1,
-             Field& work2,
-             Scheme& scheme,
-             std::array<Scheme, Field::dim>& sweeps,
-             const std::shared_ptr<double>& dt_in_flux,
-             double dt,
-             TimeIntegrator integrator)
+void advance(Field& u, Field& work1, Field& work2, Scheme& scheme, const std::shared_ptr<double>& dt_in_flux, double dt, TimeIntegrator integrator)
 {
     work1.resize();
     *dt_in_flux = dt;
@@ -121,7 +113,7 @@ void advance(Field& u,
         {
             *dt_in_flux = tau;
             work1.resize();
-            work1 = u - tau * sweeps[d](u);
+            work1 = u - tau * scheme(d, u);
             samurai::swap(u, work1);
         };
 
