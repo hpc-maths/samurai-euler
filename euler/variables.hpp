@@ -104,3 +104,32 @@ SAMURAI_ALWAYS_INLINE auto prim2cons(const PrimState<Dim>& primitives, Eos eos)
     }
     return conserved;
 }
+
+// =============================================================================
+//  Helpers of the flux kernels
+// -----------------------------------------------------------------------------
+//  A samurai flux kernel is handed pointers to the components of the cells of
+//  its stencil, while the formulas of the Riemann solvers take arrays. These
+//  two bridge the gap without touching the formulas.
+// =============================================================================
+
+// Copies the components a pointer designates into the array the formulas take.
+template <std::size_t Dim>
+ConsArray<Dim> load(const double* q)
+{
+    ConsArray<Dim> array;
+    for (std::size_t c = 0; c < EulerLayout<Dim>::size; ++c)
+    {
+        array[c] = q[c];
+    }
+    return array;
+}
+
+template <std::size_t Dim>
+void store(const ConsArray<Dim>& array, double* q)
+{
+    for (std::size_t c = 0; c < EulerLayout<Dim>::size; ++c)
+    {
+        q[c] = array[c];
+    }
+}
