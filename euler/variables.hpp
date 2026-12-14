@@ -3,8 +3,9 @@
 
 #pragma once
 
+#include <samurai/samurai_config.hpp>
+
 #include "eos.hpp"
-#include "inline.hpp"
 
 template <std::size_t Dim>
 struct EulerLayout
